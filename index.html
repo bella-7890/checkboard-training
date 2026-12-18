@@ -19,7 +19,8 @@
   form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   label.f { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: bold; }
   input[type=text], input[type=date] { font: inherit; padding: 8px 10px; border: 1px solid #9ca3af; border-radius: 6px; }
-  input[type=text] { width: 340px; }
+  input[type=text] { width: 300px; }
+  input#registrant { width: 150px; }
   button { font: inherit; padding: 9px 20px; border: 0; border-radius: 6px; background: #1e3a5f; color: #fff; cursor: pointer; }
   button:disabled { background: #9ca3af; cursor: default; }
   .msg { margin: 10px 0 0; font-size: 14px; min-height: 1.5em; }
@@ -27,6 +28,7 @@
   .t-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 8px; }
   .t-name { font-size: 18px; font-weight: bold; }
   .t-date { color: #4b5563; }
+  .t-reg { color: #4b5563; }
   .t-stat { margin-left: auto; font-size: 14px; }
   .t-stat .late-count { color: #b91c1c; font-weight: bold; margin-left: 10px; }
   ul { list-style: none; margin: 0; padding: 0; }
@@ -55,6 +57,9 @@
       </label>
       <label class="f">교육일
         <input type="date" id="date">
+      </label>
+      <label class="f">등록자
+        <input type="text" id="registrant" autocomplete="off" placeholder="예: (연습) 김담당">
       </label>
       <button type="submit" id="submit">등록</button>
     </form>
@@ -116,6 +121,7 @@
       var head = el("div", "t-head");
       head.appendChild(el("span", "t-name", t.name));
       head.appendChild(el("span", "t-date", "교육일 " + t.training_date));
+      head.appendChild(el("span", "t-reg", "등록자 " + t.registered_by));
       var stat = el("span", "t-stat", "완료 " + done + " / " + t.items.length);
       stat.appendChild(el("span", "late-count", "기한 지남 " + late));
       head.appendChild(stat);
@@ -147,7 +153,7 @@
     if (saving > 0) return;   // 체크 저장 중에는 다음 기회에
     var res = await db
       .from("trainings")
-      .select("id, name, training_date, created_at, training_items(id, seq, name, due_date, is_done)")
+      .select("id, name, training_date, registered_by, created_at, training_items(id, seq, name, due_date, is_done)")
       .order("training_date", { ascending: true })
       .order("created_at", { ascending: true });
     if (saving > 0) return;
@@ -195,14 +201,18 @@
     if (Array.from(name).length > 50) { msg.textContent = "교육 이름은 50자까지 입력할 수 있습니다."; return; }
     if (date === "") { msg.textContent = "교육일을 선택해 주세요."; return; }
     if (date < todayStr()) { msg.textContent = "교육일은 오늘 또는 그 이후여야 합니다."; return; }
+    var registrant = $("registrant").value.trim();
+    if (registrant === "") { msg.textContent = "등록자를 입력해 주세요."; return; }
+    if (Array.from(registrant).length > 20) { msg.textContent = "등록자 이름은 20자까지 입력할 수 있습니다."; return; }
 
     msg.textContent = "";
     $("submit").disabled = true;            // 중복 클릭 방지
     try {
-      var res = await db.rpc("create_training", { p_name: name, p_date: date });
+      var res = await db.rpc("create_training", { p_name: name, p_date: date, p_registrant: registrant });
       if (res.error) throw res.error;
       $("name").value = "";
       $("date").value = "";
+      $("registrant").value = "";
       await load();
     } catch (e) {
       msg.textContent = SAVE_FAIL;          // 입력 칸은 그대로 둔다
