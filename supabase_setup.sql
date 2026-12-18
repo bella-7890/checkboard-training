@@ -74,7 +74,14 @@ drop policy if exists "items_update_done" on public.training_items;
 create policy "items_update_done" on public.training_items
   for update to anon using (true) with check (true);
 
--- 직접 추가와 삭제는 허용하지 않는다. (정책도 권한도 주지 않음)
+-- 삭제: 교육 한 건. 그 교육의 항목은 연결되어 함께 지워진다.
+grant delete on public.trainings to anon;
+
+drop policy if exists "trainings_delete" on public.trainings;
+create policy "trainings_delete" on public.trainings
+  for delete to anon using (true);
+
+-- 직접 추가와 항목만 따로 삭제하는 것은 허용하지 않는다. (정책도 권한도 주지 않음)
 
 -- 3. 교육 등록 함수 ----------------------------------------------------
 -- 교육 1건과 준비 항목 6건을 한 번에 저장한다. 중간에 실패하면 전부 취소된다.

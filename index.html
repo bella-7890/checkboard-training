@@ -28,6 +28,8 @@
   .t-name { font-size: 18px; font-weight: bold; }
   .t-date { color: #4b5563; }
   .t-stat { margin-left: auto; font-size: 14px; }
+  button.del { background: #fff; color: #b91c1c; border: 1px solid #b91c1c; padding: 3px 12px; font-size: 13px; }
+  button.del:disabled { color: #9ca3af; border-color: #9ca3af; background: #fff; }
   .t-stat .late-count { color: #b91c1c; font-weight: bold; margin-left: 10px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li.item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-top: 1px solid #e5e7eb; border-radius: 4px; }
@@ -119,6 +121,10 @@
       var stat = el("span", "t-stat", "완료 " + done + " / " + t.items.length);
       stat.appendChild(el("span", "late-count", "기한 지남 " + late));
       head.appendChild(stat);
+      var del = el("button", "del", "삭제");
+      del.type = "button";
+      del.addEventListener("click", function () { removeTraining(t, del); });
+      head.appendChild(del);
       card.appendChild(head);
 
       var ul = el("ul");
@@ -178,6 +184,27 @@
       item.is_done = before;
       $("list-msg").textContent = SAVE_FAIL;
       render();
+    } finally {
+      saving--;
+    }
+  }
+
+  // 기능 4: 교육 삭제 (그 교육의 준비 항목도 함께 지워진다)
+  async function removeTraining(t, btn) {
+    var ok = window.confirm("\"" + t.name + "\" 교육을 삭제할까요?\n준비 항목과 체크 기록도 함께 삭제되며 되돌릴 수 없습니다.");
+    if (!ok) return;
+    btn.disabled = true;
+    saving++;
+    try {
+      var res = await db.from("trainings").delete().eq("id", t.id).select("id");
+      if (res.error) throw res.error;
+      // 이미 다른 사람이 지운 경우(0건)도 목록에서는 사라져야 하므로 성공으로 본다
+      trainings = trainings.filter(function (x) { return x.id !== t.id; });
+      $("list-msg").textContent = "";
+      render();
+    } catch (e) {
+      $("list-msg").textContent = "삭제하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+      btn.disabled = false;
     } finally {
       saving--;
     }
