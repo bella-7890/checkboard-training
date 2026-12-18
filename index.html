@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>교육 준비 체크 보드</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 16px 64px;
+    font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    color: #1f2937; background: #f3f4f6; line-height: 1.5;
+  }
+  main { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { margin: 0 0 20px; color: #6b7280; font-size: 14px; }
+  .card { background: #fff; border: 1px solid #d1d5db; border-radius: 8px; padding: 16px 20px; margin-bottom: 16px; }
+  .banner { background: #fef3c7; border: 1px solid #f59e0b; color: #78350f; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  label.f { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: bold; }
+  input[type=text], input[type=date] { font: inherit; padding: 8px 10px; border: 1px solid #9ca3af; border-radius: 6px; }
+  input[type=text] { width: 340px; }
+  button { font: inherit; padding: 9px 20px; border: 0; border-radius: 6px; background: #1e3a5f; color: #fff; cursor: pointer; }
+  button:disabled { background: #9ca3af; cursor: default; }
+  .msg { margin: 10px 0 0; font-size: 14px; min-height: 1.5em; }
+  .msg.error { color: #b91c1c; }
+  .t-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 8px; }
+  .t-name { font-size: 18px; font-weight: bold; }
+  .t-date { color: #4b5563; }
+  .t-stat { margin-left: auto; font-size: 14px; }
+  .t-stat .late-count { color: #b91c1c; font-weight: bold; margin-left: 10px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li.item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-top: 1px solid #e5e7eb; border-radius: 4px; }
+  li.item label { display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer; }
+  li.item input { width: 18px; height: 18px; }
+  .due { color: #4b5563; font-size: 14px; white-space: nowrap; }
+  li.item.done .i-name { color: #9ca3af; text-decoration: line-through; }
+  li.item.late { background: #fee2e2; }
+  li.item.late .due { color: #b91c1c; font-weight: bold; }
+  .badge { background: #b91c1c; color: #fff; border-radius: 4px; padding: 1px 8px; font-size: 12px; font-weight: bold; }
+  .empty { text-align: center; color: #6b7280; padding: 28px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>교육 준비 체크 보드</h1>
+  <p class="sub">교육 이름과 교육일을 넣으면 준비 항목 여섯 가지와 항목별 기한이 자동으로 만들어집니다. (수업용으로 지어낸 연습 자료만 넣어 주세요.)</p>
+
+  <div id="config-banner" class="banner" hidden>config.js에 Supabase 주소와 키를 입력해 주세요.</div>
+
+  <section class="card">
+    <form id="form" novalidate>
+      <label class="f">교육 이름
+        <input type="text" id="name" autocomplete="off" placeholder="예: (연습) 신입사원 입문 교육">
+      </label>
+      <label class="f">교육일
+        <input type="date" id="date">
+      </label>
+      <button type="submit" id="submit">등록</button>
+    </form>
+    <p id="form-msg" class="msg" role="alert"></p>
+  </section>
+
+  <p id="list-msg" class="msg error" role="alert"></p>
+  <div id="list"></div>
+</main>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function () {
+  var REFRESH_MS = 30000;
+  var SAVE_FAIL = "저장하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var trainings = [];     // 화면에 보여 줄 교육 목록(항목 포함)
+  var loaded = false;     // 한 번이라도 불러왔는가
+  var saving = 0;         // 저장 중인 체크 개수 (자동 새로고침이 덮어쓰지 않게)
+  var db = null;
+
+  // 사용자 기기 날짜를 YYYY-MM-DD로 만든다. (UTC 변환으로 하루 어긋나지 않게)
+  function todayStr() {
+    var d = new Date();
+    var m = String(d.getMonth() + 1).padStart(2, "0");
+    var day = String(d.getDate()).padStart(2, "0");
+    return d.getFullYear() + "-" + m + "-" + day;
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;   // 글자 그대로 넣는다 (HTML로 해석 안 함)
+    return e;
+  }
+
+  // 기한 지남: 완료하지 않았고 기한이 오늘보다 이전. 기한 당일은 아니다.
+  function isLate(item, today) {
+    return !item.is_done && item.due_date < today;
+  }
+
+  function render() {
+    var list = $("list");
+    list.textContent = "";
+    var today = todayStr();
+
+    if (loaded && trainings.length === 0) {
+      list.appendChild(el("div", "card empty", "등록된 교육이 없습니다. 위에서 교육을 등록해 주세요."));
+      return;
+    }
+
+    trainings.forEach(function (t) {
+      var card = el("section", "card");
+      var done = t.items.filter(function (i) { return i.is_done; }).length;
+      var late = t.items.filter(function (i) { return isLate(i, today); }).length;
+
+      var head = el("div", "t-head");
+      head.appendChild(el("span", "t-name", t.name));
+      head.appendChild(el("span", "t-date", "교육일 " + t.training_date));
+      var stat = el("span", "t-stat", "완료 " + done + " / " + t.items.length);
+      stat.appendChild(el("span", "late-count", "기한 지남 " + late));
+      head.appendChild(stat);
+      card.appendChild(head);
+
+      var ul = el("ul");
+      t.items.forEach(function (item) {
+        var lateNow = isLate(item, today);
+        var li = el("li", "item" + (item.is_done ? " done" : "") + (lateNow ? " late" : ""));
+        var label = el("label");
+        var cb = el("input");
+        cb.type = "checkbox";
+        cb.checked = item.is_done;
+        cb.addEventListener("change", function () { toggle(item, cb.checked); });
+        label.appendChild(cb);
+        label.appendChild(el("span", "i-name", item.name));
+        li.appendChild(label);
+        if (lateNow) li.appendChild(el("span", "badge", "기한 지남"));
+        li.appendChild(el("span", "due", "기한 " + item.due_date));
+        ul.appendChild(li);
+      });
+      card.appendChild(ul);
+      list.appendChild(card);
+    });
+  }
+
+  // 기능 3: 목록 불러오기 (교육일이 가까운 순)
+  async function load() {
+    if (saving > 0) return;   // 체크 저장 중에는 다음 기회에
+    var res = await db
+      .from("trainings")
+      .select("id, name, training_date, created_at, training_items(id, seq, name, due_date, is_done)")
+      .order("training_date", { ascending: true })
+      .order("created_at", { ascending: true });
+    if (saving > 0) return;
+    if (res.error) {
+      $("list-msg").textContent = "목록을 불러오지 못했습니다.";
+      return;                 // 기존 목록은 그대로 두고 30초 뒤 다시 시도한다
+    }
+    $("list-msg").textContent = "";
+    trainings = res.data.map(function (t) {
+      t.items = (t.training_items || []).slice().sort(function (a, b) { return a.seq - b.seq; });
+      return t;
+    });
+    loaded = true;
+    render();
+  }
+
+  // 기능 2: 완료 체크 (바로 바꿔 보이고, 저장에 실패하면 되돌린다)
+  async function toggle(item, checked) {
+    var before = item.is_done;
+    item.is_done = checked;
+    render();
+    saving++;
+    try {
+      var res = await db.from("training_items").update({ is_done: checked }).eq("id", item.id).select("id");
+      if (res.error || !res.data || res.data.length === 0) throw new Error("save failed");
+      $("list-msg").textContent = "";
+    } catch (e) {
+      item.is_done = before;
+      $("list-msg").textContent = SAVE_FAIL;
+      render();
+    } finally {
+      saving--;
+    }
+  }
+
+  // 기능 1: 교육 등록
+  async function register(ev) {
+    ev.preventDefault();
+    var msg = $("form-msg");
+    msg.className = "msg error";
+    var name = $("name").value.trim();
+    var date = $("date").value;
+
+    if (name === "") { msg.textContent = "교육 이름을 입력해 주세요."; return; }
+    if (Array.from(name).length > 50) { msg.textContent = "교육 이름은 50자까지 입력할 수 있습니다."; return; }
+    if (date === "") { msg.textContent = "교육일을 선택해 주세요."; return; }
+    if (date < todayStr()) { msg.textContent = "교육일은 오늘 또는 그 이후여야 합니다."; return; }
+
+    msg.textContent = "";
+    $("submit").disabled = true;            // 중복 클릭 방지
+    try {
+      var res = await db.rpc("create_training", { p_name: name, p_date: date });
+      if (res.error) throw res.error;
+      $("name").value = "";
+      $("date").value = "";
+      await load();
+    } catch (e) {
+      msg.textContent = SAVE_FAIL;          // 입력 칸은 그대로 둔다
+    } finally {
+      $("submit").disabled = false;
+    }
+  }
+
+  // 시작
+  if (typeof SUPABASE_URL === "undefined" || typeof SUPABASE_ANON_KEY === "undefined" ||
+      !SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    $("config-banner").hidden = false;
+    $("submit").disabled = true;
+    return;
+  }
+  // 주소 끝에 /rest/v1/ 이 붙어 있거나 앞뒤에 빈칸이 있어도 알아서 바로잡는다.
+  var baseUrl = SUPABASE_URL.trim().replace(/\/+$/, "").replace(/\/rest\/v1$/i, "").replace(/\/+$/, "");
+  db = window.supabase.createClient(baseUrl, SUPABASE_ANON_KEY.trim());
+  $("form").addEventListener("submit", register);
+  load();
+  setInterval(load, REFRESH_MS);
+})();
+</script>
+</body>
+</html>
