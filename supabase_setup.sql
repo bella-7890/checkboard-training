@@ -1,18 +1,27 @@
 -- 교육 준비 체크 보드: Supabase 설정 SQL
 -- 사용법: Supabase 대시보드 > SQL Editor 에 이 파일 전체를 붙여 넣고 Run 을 누른다.
--- 주의: 0번에서 이 프로젝트에 이미 있던 교육 표와 함수를 지우고 처음부터 다시 만든다.
---       그래서 실행하면 저장돼 있던 교육 자료가 모두 사라진다. 연습용 프로젝트에서만 실행한다.
---       (같은 프로젝트에 남아 있던 이전 도구의 표와 이름이 겹쳐 생기는 오류를 막기 위해서다.)
+-- 주의: 0번에서 public 스키마의 모든 표와 함수를 지우고 처음부터 다시 만든다.
+--       그래서 실행하면 저장돼 있던 자료가 모두 사라진다. 연습용 프로젝트에서만 실행한다.
+--       DB 구조를 고칠 때도 이 파일을 고쳐 전체를 다시 실행하는 것으로 끝낸다.
 
--- 0. 이전에 만든 것 지우기 ----------------------------------------------
+-- 0. public 스키마 비우기 ------------------------------------------------
 
-drop function if exists public.create_training(text, date);
-drop function if exists public.create_training(text, date, text);
-drop table    if exists public.training_items cascade;
-drop table    if exists public.prep_items     cascade;   -- 이전 도구가 남긴 표
-drop function if exists public.create_prep_items() cascade;
-drop function if exists public.touch_updated_at()  cascade;
-drop table    if exists public.trainings      cascade;
+do $$
+declare r record;
+begin
+  for r in (select tablename from pg_tables where schemaname = 'public') loop
+    execute format('drop table if exists public.%I cascade', r.tablename);
+  end loop;
+  for r in (
+    select p.oid::regprocedure as sig
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')  -- 확장 기능의 함수는 남긴다
+  ) loop
+    execute format('drop function if exists %s cascade', r.sig);
+  end loop;
+end $$;
 
 -- 1. 표 ---------------------------------------------------------------
 
@@ -67,7 +76,14 @@ drop policy if exists "items_update_done" on public.training_items;
 create policy "items_update_done" on public.training_items
   for update to anon using (true) with check (true);
 
--- 직접 추가와 삭제는 허용하지 않는다. (정책도 권한도 주지 않음)
+-- 삭제: 교육 한 건. 그 교육의 항목은 연결되어 함께 지워진다.
+grant delete on public.trainings to anon;
+
+drop policy if exists "trainings_delete" on public.trainings;
+create policy "trainings_delete" on public.trainings
+  for delete to anon using (true);
+
+-- 직접 추가와 항목만 따로 삭제하는 것은 허용하지 않는다. (정책도 권한도 주지 않음)
 
 -- 3. 교육 등록 함수 ----------------------------------------------------
 -- 교육 1건과 준비 항목 6건을 한 번에 저장한다. 중간에 실패하면 전부 취소된다.
@@ -121,3 +137,6 @@ $$;
 
 revoke all on function public.create_training(text, date, text) from public;
 grant execute on function public.create_training(text, date, text) to anon;
+
+-- 4. 새 구조를 바로 쓰게 하기 ---------------------------------------------
+notify pgrst, 'reload schema';
