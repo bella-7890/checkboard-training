@@ -75,7 +75,6 @@ create policy "items_update_done" on public.training_items
   for update to anon using (true) with check (true);
 
 -- 직접 추가와 삭제는 허용하지 않는다. (정책도 권한도 주지 않음)
--- 추가는 3번 create_training, 삭제는 4번 delete_training 함수로만 한다.
 
 -- 3. 교육 등록 함수 ----------------------------------------------------
 -- 교육 1건과 준비 항목 6건을 한 번에 저장한다. 중간에 실패하면 전부 취소된다.
@@ -123,24 +122,5 @@ $$;
 revoke all on function public.create_training(text, date) from public;
 grant execute on function public.create_training(text, date) to anon;
 
--- 4. 교육 삭제 함수 ----------------------------------------------------
--- 교육 1건을 지운다. 딸린 준비 항목 6건은 표의 on delete cascade 로 함께 지워진다.
--- 표를 직접 지우는 권한은 주지 않고, 이 함수로 한 건씩만 지울 수 있게 한다.
--- 이미 지워진 교육이면 아무 일도 하지 않고 끝난다. (두 사람이 동시에 눌러도 오류가 나지 않게)
-
-create or replace function public.delete_training(p_id uuid)
-returns void
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  delete from public.trainings where id = p_id;
-end;
-$$;
-
-revoke all on function public.delete_training(uuid) from public;
-grant execute on function public.delete_training(uuid) to anon;
-
--- 5. 새 구조를 바로 쓰게 하기 ---------------------------------------------
+-- 4. 새 구조를 바로 쓰게 하기 ---------------------------------------------
 notify pgrst, 'reload schema';
