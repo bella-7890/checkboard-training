@@ -38,6 +38,8 @@
   li.item.late { background: #fee2e2; }
   li.item.late .due { color: #b91c1c; font-weight: bold; }
   .badge { background: #b91c1c; color: #fff; border-radius: 4px; padding: 1px 8px; font-size: 12px; font-weight: bold; }
+  button.del { padding: 4px 12px; font-size: 13px; background: #fff; color: #b91c1c; border: 1px solid #b91c1c; }
+  button.del:disabled { background: #fff; color: #9ca3af; border-color: #9ca3af; }
   .empty { text-align: center; color: #6b7280; padding: 28px 0; }
 </style>
 </head>
@@ -71,6 +73,8 @@
 (function () {
   var REFRESH_MS = 30000;
   var SAVE_FAIL = "저장하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+
+  var DELETE_FAIL = "삭제하지 못했습니다. 잠시 후 다시 시도해 주세요.";
 
   var $ = function (id) { return document.getElementById(id); };
   var trainings = [];     // 화면에 보여 줄 교육 목록(항목 포함)
@@ -119,6 +123,10 @@
       var stat = el("span", "t-stat", "완료 " + done + " / " + t.items.length);
       stat.appendChild(el("span", "late-count", "기한 지남 " + late));
       head.appendChild(stat);
+      var del = el("button", "del", "삭제");
+      del.type = "button";
+      del.addEventListener("click", function () { remove(t, del); });
+      head.appendChild(del);
       card.appendChild(head);
 
       var ul = el("ul");
@@ -180,6 +188,30 @@
       render();
     } finally {
       saving--;
+    }
+  }
+
+  // 기능 4: 교육 삭제 (한 번 더 물어본 뒤 교육과 준비 항목을 함께 지운다)
+  async function remove(t, btn) {
+    if (!window.confirm("\"" + t.name + "\" 교육을 삭제할까요?\n준비 항목 여섯 개와 체크 기록도 함께 지워지며 되돌릴 수 없습니다.")) return;
+    btn.disabled = true;                    // 중복 클릭 방지
+    saving++;
+    var ok = false;
+    try {
+      var res = await db.rpc("delete_training", { p_id: t.id });
+      if (res.error) throw res.error;
+      ok = true;
+    } catch (e) {
+      $("list-msg").textContent = DELETE_FAIL;
+      btn.disabled = false;
+    } finally {
+      saving--;
+    }
+    if (ok) {
+      trainings = trainings.filter(function (x) { return x.id !== t.id; });
+      $("list-msg").textContent = "";
+      render();
+      load();
     }
   }
 
