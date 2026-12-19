@@ -20,6 +20,8 @@
   label.f { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: bold; }
   input[type=text], input[type=date] { font: inherit; padding: 8px 10px; border: 1px solid #9ca3af; border-radius: 6px; }
   input[type=text] { width: 340px; }
+  input#owner { width: 170px; }
+  .t-owner { color: #4b5563; }
   button { font: inherit; padding: 9px 20px; border: 0; border-radius: 6px; background: #1e3a5f; color: #fff; cursor: pointer; }
   button:disabled { background: #9ca3af; cursor: default; }
   .msg { margin: 10px 0 0; font-size: 14px; min-height: 1.5em; }
@@ -44,7 +46,7 @@
 <body>
 <main>
   <h1>교육 준비 체크 보드</h1>
-  <p class="sub">교육 이름과 교육일을 넣으면 준비 항목 여섯 가지와 항목별 기한이 자동으로 만들어집니다. (수업용으로 지어낸 연습 자료만 넣어 주세요.)</p>
+  <p class="sub">교육 이름, 담당자, 교육일을 넣으면 준비 항목 여섯 가지와 항목별 기한이 자동으로 만들어집니다. (수업용으로 지어낸 연습 자료만 넣어 주세요.)</p>
 
   <div id="config-banner" class="banner" hidden>config.js에 Supabase 주소와 키를 입력해 주세요.</div>
 
@@ -52,6 +54,9 @@
     <form id="form" novalidate>
       <label class="f">교육 이름
         <input type="text" id="name" autocomplete="off" placeholder="예: (연습) 신입사원 입문 교육">
+      </label>
+      <label class="f">담당자
+        <input type="text" id="owner" autocomplete="off" placeholder="예: (연습) 김담당">
       </label>
       <label class="f">교육일
         <input type="date" id="date">
@@ -115,6 +120,7 @@
 
       var head = el("div", "t-head");
       head.appendChild(el("span", "t-name", t.name));
+      head.appendChild(el("span", "t-owner", "담당자 " + t.owner));
       head.appendChild(el("span", "t-date", "교육일 " + t.training_date));
       var stat = el("span", "t-stat", "완료 " + done + " / " + t.items.length);
       stat.appendChild(el("span", "late-count", "기한 지남 " + late));
@@ -147,7 +153,7 @@
     if (saving > 0) return;   // 체크 저장 중에는 다음 기회에
     var res = await db
       .from("trainings")
-      .select("id, name, training_date, created_at, training_items(id, seq, name, due_date, is_done)")
+      .select("id, name, owner, training_date, created_at, training_items(id, seq, name, due_date, is_done)")
       .order("training_date", { ascending: true })
       .order("created_at", { ascending: true });
     if (saving > 0) return;
@@ -189,19 +195,23 @@
     var msg = $("form-msg");
     msg.className = "msg error";
     var name = $("name").value.trim();
+    var owner = $("owner").value.trim();
     var date = $("date").value;
 
     if (name === "") { msg.textContent = "교육 이름을 입력해 주세요."; return; }
     if (Array.from(name).length > 50) { msg.textContent = "교육 이름은 50자까지 입력할 수 있습니다."; return; }
+    if (owner === "") { msg.textContent = "담당자를 입력해 주세요."; return; }
+    if (Array.from(owner).length > 20) { msg.textContent = "담당자는 20자까지 입력할 수 있습니다."; return; }
     if (date === "") { msg.textContent = "교육일을 선택해 주세요."; return; }
     if (date < todayStr()) { msg.textContent = "교육일은 오늘 또는 그 이후여야 합니다."; return; }
 
     msg.textContent = "";
     $("submit").disabled = true;            // 중복 클릭 방지
     try {
-      var res = await db.rpc("create_training", { p_name: name, p_date: date });
+      var res = await db.rpc("create_training", { p_name: name, p_owner: owner, p_date: date });
       if (res.error) throw res.error;
       $("name").value = "";
+      $("owner").value = "";
       $("date").value = "";
       await load();
     } catch (e) {

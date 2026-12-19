@@ -29,6 +29,8 @@ create table if not exists public.trainings (
   id            uuid primary key default gen_random_uuid(),
   name          text not null
                 check (char_length(name) between 1 and 50 and name = btrim(name)),
+  owner         text not null
+                check (char_length(owner) between 1 and 20 and owner = btrim(owner)),
   training_date date not null,
   created_at    timestamptz not null default now()
 );
@@ -77,18 +79,19 @@ create policy "items_update_done" on public.training_items
 -- 직접 추가와 삭제는 허용하지 않는다. (정책도 권한도 주지 않음)
 
 -- 3. 교육 등록 함수 ----------------------------------------------------
--- 교육 1건과 준비 항목 6건을 한 번에 저장한다. 중간에 실패하면 전부 취소된다.
+-- 교육 1건(이름, 담당자, 교육일)과 준비 항목 6건을 한 번에 저장한다. 중간에 실패하면 전부 취소된다.
 -- 준비 항목 여섯 개와 "교육일 며칠 전"은 이 함수 안에만 적는다.
 
-create or replace function public.create_training(p_name text, p_date date)
+create or replace function public.create_training(p_name text, p_owner text, p_date date)
 returns uuid
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
-  v_name text := btrim(coalesce(p_name, ''));
-  v_id   uuid;
+  v_name  text := btrim(coalesce(p_name, ''));
+  v_owner text := btrim(coalesce(p_owner, ''));
+  v_id    uuid;
 begin
   if v_name = '' then
     raise exception '교육 이름을 입력해 주세요.';
@@ -96,12 +99,18 @@ begin
   if char_length(v_name) > 50 then
     raise exception '교육 이름은 50자까지 입력할 수 있습니다.';
   end if;
+  if v_owner = '' then
+    raise exception '담당자를 입력해 주세요.';
+  end if;
+  if char_length(v_owner) > 20 then
+    raise exception '담당자는 20자까지 입력할 수 있습니다.';
+  end if;
   if p_date is null then
     raise exception '교육일을 선택해 주세요.';
   end if;
 
-  insert into public.trainings (name, training_date)
-  values (v_name, p_date)
+  insert into public.trainings (name, owner, training_date)
+  values (v_name, v_owner, p_date)
   returning id into v_id;
 
   insert into public.training_items (training_id, seq, name, due_date)
@@ -119,8 +128,8 @@ begin
 end;
 $$;
 
-revoke all on function public.create_training(text, date) from public;
-grant execute on function public.create_training(text, date) to anon;
+revoke all on function public.create_training(text, text, date) from public;
+grant execute on function public.create_training(text, text, date) to anon;
 
 -- 4. 새 구조를 바로 쓰게 하기 ---------------------------------------------
 notify pgrst, 'reload schema';
